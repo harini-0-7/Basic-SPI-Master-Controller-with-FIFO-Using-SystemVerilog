@@ -1,0 +1,157 @@
+
+`timescale 1ns/1ps
+
+module spi_master_tb;
+
+    logic clk;
+    logic rst_n;
+
+    logic tx_wr_en;
+    logic [7:0] tx_data_in;
+    logic tx_full;
+
+    logic rx_rd_en;
+    logic [7:0] rx_data_out;
+    logic rx_empty;
+
+    logic miso;
+    logic mosi;
+    logic sclk;
+    logic cs_n;
+    logic busy;
+
+    logic [7:0] slave_tx_data;
+    logic [7:0] slave_rx_data;
+    logic transaction_done;
+
+    // Clock generation: 100 MHz
+    initial clk = 0;
+    always #5 clk = ~clk;
+
+    // DUT
+    spi_top #(
+        .CLK_FREQ(100_000_000),
+        .SPI_FREQ(1_000_000),
+        .FIFO_DEPTH(8)
+    ) dut (
+
+        .clk(clk),
+        .rst_n(rst_n),
+
+        .tx_wr_en(tx_wr_en),
+        .tx_data_in(tx_data_in),
+        .tx_full(tx_full),
+
+        .rx_rd_en(rx_rd_en),
+        .rx_data_out(rx_data_out),
+        .rx_empty(rx_empty),
+
+        .miso(miso),
+        .mosi(mosi),
+        .sclk(sclk),
+        .cs_n(cs_n),
+
+        .busy(busy)
+    );
+
+    // SPI Slave
+    spi_slave_model slave (
+
+        .rst_n(rst_n),
+        .cs_n(cs_n),
+        .sclk(sclk),
+        .mosi(mosi),
+
+        .slave_tx_data(slave_tx_data),
+        .miso(miso),
+
+        .slave_rx_data(slave_rx_data),
+        .transaction_done(transaction_done)
+    );
+
+    // Main test sequence
+    initial begin
+
+        rst_n = 0;
+
+        tx_wr_en = 0;
+        tx_data_in = 0;
+
+        rx_rd_en = 0;
+
+        slave_tx_data = 8'hA5;
+
+        repeat (5) @(posedge clk);
+
+        @(negedge clk);
+        rst_n = 1;
+
+        // Write data into TX FIFO
+        @(negedge clk);
+        tx_data_in = 8'h3C;
+        tx_wr_en = 1;
+
+        @(negedge clk);
+        tx_wr_en = 0;
+
+        $display("--------------------------------");
+        $display("SPI MASTER FIFO TEST STARTED");
+        $display("--------------------------------");
+
+        // Wait for slave to receive 8 bits
+        wait(transaction_done == 1'b1);
+
+        $display("Slave received MOSI data: %h",
+                 slave_rx_data);
+
+        // Wait for master transaction completion
+        wait(busy == 1'b0);
+
+        // Wait until RX FIFO contains data
+        wait(rx_empty == 1'b0);
+
+        // Read RX FIFO
+        @(negedge clk);
+        rx_rd_en = 1;
+
+        @(negedge clk);
+        rx_rd_en = 0;
+
+        #1;
+
+        $display("Master received MISO data: %h",
+                 rx_data_out);
+
+        // Check results
+        if (slave_rx_data == 8'h3C &&
+            rx_data_out == 8'hA5) begin
+
+            $display("--------------------------------");
+            $display("TEST PASSED!");
+            $display("SPI communication successful.");
+            $display("--------------------------------");
+
+        end
+        else begin
+
+            $display("--------------------------------");
+            $display("TEST FAILED!");
+            $display("Expected Slave RX: A5? No: 3C");
+            $display("Expected Master RX: A5");
+            $display("--------------------------------");
+
+            $fatal(1, "SPI data mismatch");
+
+        end
+
+        $finish;
+
+    end
+
+    // Simulation timeout
+    initial begin
+        #200000;
+        $fatal(1, "Simulation timeout!");
+    end
+
+endmodule
